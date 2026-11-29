@@ -91,7 +91,7 @@ export function FeedbackWidget({ projectKey }: FeedbackWidgetProps) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
-          className="fixed bottom-4 right-4 h-12 w-12 rounded-full shadow-lg z-50"
+          className="fixed bottom-4 right-4 h-12 w-12 rounded-md shadow-lg z-50"
           size="icon"
         >
           {open ? <X className="h-6 w-6" /> : <MessageSquare className="h-6 w-6" />}
