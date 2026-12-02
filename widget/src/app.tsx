@@ -1,203 +1,277 @@
-import { useState } from 'preact/hooks';
-import { MessageSquare, X, Check, Loader2 } from 'lucide-preact';
-import { feedbackSchema, type FeedbackInput } from './schema';
+import type { ComponentChild } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { MessageSquare, X, Check, Loader2 } from "lucide-preact";
+import { feedbackSchema, type FeedbackInput } from "./schema";
+import { usePresence, useId } from "./presence";
+import { Select } from "./select";
+import * as ui from "./ui";
+
+/*
+ * The one and only Sayback feedback widget: embedded on customer sites and
+ * loaded by the Sayback site itself (client/components/feedback-widget.tsx
+ * just injects this script). Styling follows the site's shadcn/ui design
+ * system; see ui.ts.
+ */
 
 interface AppProps {
   projectKey: string;
 }
 
-export function App({ projectKey }: AppProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const [errors, setErrors] = useState<Partial<Record<keyof FeedbackInput, string>>>({});
+type FieldErrors = Partial<Record<keyof FeedbackInput, string>>;
 
-  const [formData, setFormData] = useState<FeedbackInput>({
-    userName: '',
-    userEmail: '',
-    type: 'OTHER',
-    message: ''
-  });
+const TYPE_OPTIONS = [
+  { value: "BUG", label: "Bug Report" },
+  { value: "FEATURE", label: "Feature Request" },
+  { value: "OTHER", label: "General / Other" },
+] as const;
 
-  function getApiBase(): string {
-    // Prefer currentScript
-    const current = document.currentScript;
-    if (current instanceof HTMLScriptElement && current.src) {
-      return new URL(current.src).origin;
-    }
+const EMPTY_FORM: FeedbackInput = { userName: "", userEmail: "", type: "OTHER", message: "" };
 
-    // Fallback: find widget.js
-    const scripts = document.querySelectorAll<HTMLScriptElement>("script[src]");
-    const widgetScript = [...scripts].find(s =>
-      s.src.includes("widget.js")
-    );
+// Resolved while the <script> is executing, when document.currentScript is set.
+const API_BASE = getApiBase();
 
-    if (widgetScript) {
-      return new URL(widgetScript.src).origin;
-    }
-
-    // Absolute fallback
-    return window.location.origin;
+function getApiBase(): string {
+  const current = document.currentScript;
+  if (current instanceof HTMLScriptElement && current.src) {
+    return new URL(current.src).origin;
   }
+  const widgetScript = [...document.querySelectorAll<HTMLScriptElement>("script[src]")].find((s) =>
+    s.src.includes("widget.js"),
+  );
+  return widgetScript ? new URL(widgetScript.src).origin : window.location.origin;
+}
 
+function validate(values: FeedbackInput) {
+  const result = feedbackSchema.safeParse(values);
+  if (result.success) return { data: result.data, errors: {} as FieldErrors };
+  const errors: FieldErrors = {};
+  for (const issue of result.error.issues) {
+    const field = issue.path[0] as keyof FeedbackInput;
+    if (field && !errors[field]) errors[field] = issue.message;
+  }
+  return { data: null, errors };
+}
 
-  const API_BASE = getApiBase();
+export function App({ projectKey }: AppProps) {
+  const [open, setOpen] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [values, setValues] = useState<FeedbackInput>(EMPTY_FORM);
+  // Latest values, updated synchronously so back-to-back events never read a
+  // stale render (react-hook-form on the site reads live field values too).
+  const valuesRef = useRef<FeedbackInput>(EMPTY_FORM);
+  const submittedRef = useRef(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [selectOpen, setSelectOpen] = useState(false);
 
-  const handleSubmit = async (e: Event) => {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const presence = usePresence(open, contentRef);
+  const id = useId("sayback-feedback");
+
+  const closePopover = (refocusTrigger: boolean) => {
+    setOpen(false);
+    if (refocusTrigger) triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  // On open, focus the first field (Radix FocusScope behaviour).
+  useEffect(() => {
+    if (open) contentRef.current?.querySelector<HTMLElement>("input, button, textarea")?.focus({ preventScroll: true });
+  }, [open]);
+
+  // Dismiss on outside pointerdown / Escape, like a non-modal Radix popover.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (selectOpen) return; // The open select is the top layer; it handles this.
+      if (!e.composedPath().includes(rootRef.current!)) closePopover(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !selectOpen) closePopover(true);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, selectOpen]);
+
+  const setForm = (next: FeedbackInput) => {
+    valuesRef.current = next;
+    setValues(next);
+  };
+
+  const update = <K extends keyof FeedbackInput>(field: K, value: FeedbackInput[K]) => {
+    const next = { ...valuesRef.current, [field]: value };
+    setForm(next);
+    if (submittedRef.current) setErrors(validate(next).errors);
+  };
+
+  const onSubmit = async (e: Event) => {
     e.preventDefault();
-    setErrors({}); // Clear previous errors
-
-    // Validate form data
-    const result = feedbackSchema.safeParse(formData);
-
-    if (!result.success) {
-      const fieldErrors: Partial<Record<keyof FeedbackInput, string>> = {};
-      result.error.issues.forEach((issue) => {
-        // Zod issue path is an array of strings/numbers
-        const path = issue.path[0] as keyof FeedbackInput;
-        if (path) {
-          fieldErrors[path] = issue.message;
-        }
-      });
-      setErrors(fieldErrors);
+    // Like react-hook-form's defaults: validate on submit, then re-validate on change.
+    submittedRef.current = true;
+    const { data, errors: fieldErrors } = validate(valuesRef.current);
+    setErrors(fieldErrors);
+    if (!data) {
+      const firstInvalid = (Object.keys(fieldErrors) as (keyof FeedbackInput)[])[0];
+      contentRef.current?.querySelector<HTMLElement>(`#${id}-${firstInvalid}`)?.focus();
       return;
     }
 
     setIsSubmitting(true);
-
     try {
-      const apiUrl = `${API_BASE}/api/widget/feedback`;
-
-      const res = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          projectKey,
-          ...result.data
-        }),
+      const res = await fetch(`${API_BASE}/api/widget/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectKey, ...data }),
       });
-
-      if (!res.ok) throw new Error('Failed to submit');
+      if (!res.ok) throw new Error("Failed to submit feedback");
 
       setSuccess(true);
-      setFormData({ userName: '', userEmail: '', type: 'OTHER', message: '' });
+      setForm(EMPTY_FORM);
+      submittedRef.current = false;
+      setErrors({});
       setTimeout(() => {
         setSuccess(false);
-        setIsOpen(false);
+        setOpen(false);
       }, 2000);
     } catch (error) {
-      console.error('Error submitting feedback:', error);
+      console.error("Error submitting feedback:", error);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  /** FormItem > FormLabel + FormControl + FormMessage, as in shadcn's form.tsx. */
+  const field = (name: keyof FeedbackInput, labelText: string, control: (a11y: ControlA11y) => ComponentChild) => {
+    const error = errors[name];
+    const controlId = `${id}-${name}`;
+    const messageId = `${controlId}-message`;
+    return (
+      <div data-slot="form-item" class={ui.formItem}>
+        <label data-slot="form-label" data-error={!!error} class={ui.label} for={controlId}>
+          {labelText}
+        </label>
+        {control({ id: controlId, "aria-invalid": !!error, "aria-describedby": error ? messageId : undefined })}
+        {error && (
+          <p data-slot="form-message" id={messageId} class={ui.formMessage}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="fixed bottom-4 right-4 z-9999 font-sans antialiased">
-      {/* Popover Content */}
-      <div
-        className={`absolute bottom-16 right-0 w-[calc(100vw-32px)] sm:w-96 bg-white rounded-2xl shadow-2xl border border-neutral-100 overflow-hidden transition-all duration-300 origin-bottom-right ${isOpen ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto' : 'opacity-0 scale-95 translate-y-2 pointer-events-none'}`}
+    <div ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={open ? "Close feedback form" : "Send feedback"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={`${id}-content`}
+        data-state={open ? "open" : "closed"}
+        data-slot="popover-trigger"
+        class={ui.cn(ui.buttonIcon, "fixed bottom-4 right-4 h-12 w-12 rounded-md shadow-lg z-50", "z-[2147483000]")}
+        onClick={() => (open ? closePopover(false) : setOpen(true))}
       >
-        <div className="bg-neutral-50 px-6 py-4 border-b border-neutral-100 flex justify-between items-start">
-          <div>
-            <h3 className="font-semibold text-neutral-900 text-lg">Send Feedback</h3>
-            <p className="text-sm text-neutral-500 mt-1">
-              We'd love to hear your thoughts.
-            </p>
+        {open ? <X class="h-6 w-6" /> : <MessageSquare class="h-6 w-6" />}
+      </button>
+
+      {presence.isPresent && (
+        // Placed where Radix positions it on the site: side="top", align="end",
+        // sideOffset={10} above the 48px trigger (bottom-4), plus mr-4 / mb-2.
+        <div
+          ref={contentRef}
+          id={`${id}-content`}
+          role="dialog"
+          data-slot="popover-content"
+          data-state={presence.state}
+          data-side="top"
+          data-align="end"
+          class={ui.cn(ui.popoverContent, "w-80 mr-4 mb-2 p-0", "fixed right-4 bottom-[74px] z-[2147483000]")}
+          style={{ "--radix-popover-content-transform-origin": "100% 100%" }}
+          onAnimationEnd={presence.onAnimationEnd}
+        >
+          <div class="p-4 border-b">
+            <h4 class="font-medium leading-none">Send Feedback</h4>
+            <p class="text-sm text-muted-foreground mt-1">Help us improve by sharing your thoughts.</p>
+          </div>
+          <div class="p-4">
+            {success ? (
+              <div class="flex flex-col items-center justify-center py-8 text-green-600 space-y-2">
+                <div class="h-12 w-12 rounded-full bg-green-100 flex items-center justify-center">
+                  <Check class="h-6 w-6 text-green-600" />
+                </div>
+                <p class="text-sm font-medium text-center">Feedback sent successfully!</p>
+              </div>
+            ) : (
+              <form onSubmit={onSubmit} class="space-y-4" noValidate>
+                {field("userName", "Name (Optional)", (a11y) => (
+                  <input
+                    {...a11y}
+                    data-slot="input"
+                    class={ui.input}
+                    placeholder="Your name"
+                    value={values.userName}
+                    onInput={(e) => update("userName", e.currentTarget.value)}
+                  />
+                ))}
+                {field("userEmail", "Email (Optional)", (a11y) => (
+                  <input
+                    {...a11y}
+                    data-slot="input"
+                    class={ui.input}
+                    placeholder="name@example.com"
+                    value={values.userEmail}
+                    onInput={(e) => update("userEmail", e.currentTarget.value)}
+                  />
+                ))}
+                {field("type", "Type", (a11y) => (
+                  <Select
+                    id={a11y.id}
+                    invalid={a11y["aria-invalid"]}
+                    describedBy={a11y["aria-describedby"]}
+                    value={values.type}
+                    options={TYPE_OPTIONS}
+                    onValueChange={(v) => update("type", v as FeedbackInput["type"])}
+                    onOpenChange={setSelectOpen}
+                  />
+                ))}
+                {field("message", "Message", (a11y) => (
+                  <textarea
+                    {...a11y}
+                    data-slot="textarea"
+                    class={ui.cn(ui.textarea, "resize-none min-h-[80px]")}
+                    placeholder="Tell us what's on your mind..."
+                    value={values.message}
+                    onInput={(e) => update("message", e.currentTarget.value)}
+                  />
+                ))}
+                <button
+                  type="submit"
+                  data-slot="button"
+                  class={ui.cn(ui.buttonDefault, "w-full")}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting && <Loader2 class="mr-2 h-4 w-4 animate-spin" />}
+                  Submit Feedback
+                </button>
+              </form>
+            )}
           </div>
         </div>
-
-        <div className="p-6">
-          {success ? (
-            <div className="flex flex-col items-center justify-center py-12 text-green-600 animate-in fade-in duration-300">
-              <div className="h-16 w-16 rounded-full bg-green-50 flex items-center justify-center mb-4">
-                <Check size={32} />
-              </div>
-              <p className="font-semibold text-lg">Thank you!</p>
-              <p className="text-neutral-500 mt-2 text-center">Your feedback has been received.</p>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Name <span className="text-neutral-400 font-normal">(Optional)</span></label>
-                <input
-                  type="text"
-                  className={`w-full px-4 py-2.5 text-sm bg-neutral-50 border rounded-lg focus:outline-none focus:ring-2 focus:ring-black/5 focus:bg-white transition-all ${errors.userName ? 'border-red-500 focus:border-red-500' : 'border-neutral-200 focus:border-neutral-400'}`}
-                  placeholder="Your name"
-                  value={formData.userName}
-                  onInput={(e) => setFormData({ ...formData, userName: (e.target as HTMLInputElement).value })}
-                />
-                {errors.userName && <p className="text-xs text-red-500 font-medium">{errors.userName}</p>}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Email <span className="text-neutral-400 font-normal">(Optional)</span></label>
-                <input
-                  type="email"
-                  className={`w-full px-4 py-2.5 text-sm bg-neutral-50 border rounded-lg focus:outline-none focus:ring-2 focus:ring-black/5 focus:bg-white transition-all ${errors.userEmail ? 'border-red-500 focus:border-red-500' : 'border-neutral-200 focus:border-neutral-400'}`}
-                  placeholder="name@example.com"
-                  value={formData.userEmail}
-                  onInput={(e) => setFormData({ ...formData, userEmail: (e.target as HTMLInputElement).value })}
-                />
-                {errors.userEmail && <p className="text-xs text-red-500 font-medium">{errors.userEmail}</p>}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Type</label>
-                <div className="relative">
-                  <select
-                    className="w-full px-4 py-2.5 text-sm bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black/5 focus:border-neutral-400 focus:bg-white transition-all appearance-none"
-                    value={formData.type}
-                    onChange={(e) => setFormData({ ...formData, type: (e.target as HTMLSelectElement).value as FeedbackInput['type'] })}
-                  >
-                    <option value="BUG">Bug Report</option>
-                    <option value="FEATURE">Feature Request</option>
-                    <option value="OTHER">General / Other</option>
-                  </select>
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-neutral-400">
-                    <svg width="10" height="6" viewBox="0 0 10 6" fill="none" xmlns="http://www.w3.org/2000/svg">
-                      <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Message</label>
-                <textarea
-                  className={`w-full px-4 py-3 text-sm bg-neutral-50 border rounded-lg focus:outline-none focus:ring-2 focus:ring-black/5 focus:bg-white transition-all min-h-[100px] resize-none ${errors.message ? 'border-red-500 focus:border-red-500' : 'border-neutral-200 focus:border-neutral-400'}`}
-                  placeholder="Tell us what's on your mind..."
-                  value={formData.message}
-                  onInput={(e) => setFormData({ ...formData, message: (e.target as HTMLTextAreaElement).value })}
-                />
-                {errors.message && <p className="text-xs text-red-500 font-medium">{errors.message}</p>}
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full bg-black text-white py-3 rounded-lg text-sm font-semibold shadow-lg shadow-black/10 hover:shadow-xl hover:bg-neutral-800 hover:-translate-y-0.5 active:translate-y-0 transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2 mt-2"
-              >
-                {isSubmitting ? (
-                  <Loader2 size={18} className="animate-spin" />
-                ) : (
-                  "Submit Feedback"
-                )}
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
-
-      {/* Trigger Button */}
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className={`h-14 w-14 rounded-full shadow-xl flex items-center justify-center transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black relative z-10 ${isOpen ? 'bg-white text-black rotate-90' : 'bg-black text-white hover:bg-neutral-800 hover:scale-110 active:scale-95'}`}
-      >
-        {isOpen ? <X size={24} /> : <MessageSquare size={24} />}
-      </button>
+      )}
     </div>
   );
+}
+
+interface ControlA11y {
+  id: string;
+  "aria-invalid": boolean;
+  "aria-describedby": string | undefined;
 }
