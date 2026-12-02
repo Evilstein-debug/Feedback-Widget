@@ -11,7 +11,8 @@ class FeedbackWidget extends HTMLElement {
     connectedCallback() {
         const projectKey = this.getAttribute('project-key') || '';
 
-        if (this.shadowRoot) {
+        // Moving the element in the DOM re-runs connectedCallback; mount once.
+        if (this.shadowRoot && !this.shadowRoot.hasChildNodes()) {
             const mountPoint = document.createElement('div');
             this.shadowRoot.appendChild(mountPoint);
 

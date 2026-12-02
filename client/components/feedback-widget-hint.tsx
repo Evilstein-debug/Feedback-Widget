@@ -3,7 +3,8 @@
  *
  * The outer box mirrors the widget button exactly (fixed, bottom-4 right-4,
  * 48x48), so the arrow is positioned relative to the button itself rather
- * than guessed viewport offsets. Keep these in sync with feedback-widget.tsx.
+ * than guessed viewport offsets. Keep these in sync with the trigger in
+ * widget/src/app.tsx (the embeddable widget the site loads).
  *
  * Render it only on pages where the hint should appear (the landing page).
  * Hidden below the `sm` breakpoint to keep small screens uncluttered.
