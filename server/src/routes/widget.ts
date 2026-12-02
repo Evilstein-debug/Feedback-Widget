@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { FeedbackController } from '../controllers/feedbackController.js';
+import { validateBody } from '../middleware/validate.js';
+import { submitFeedbackSchema } from '../validation/schemas.js';
 
 const router = Router();
 
@@ -14,6 +16,6 @@ const limiter = rateLimit({
 });
 
 //public route
-router.post('/feedback', limiter, FeedbackController.submit);
+router.post('/feedback', limiter, validateBody(submitFeedbackSchema), FeedbackController.submit);
 
 export default router;

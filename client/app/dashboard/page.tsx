@@ -11,6 +11,7 @@ import { Plus } from "lucide-react"
 import { PageLoader, ProjectCardsSkeleton } from "@/components/ui/page-loader"
 import { AppNav } from "@/components/ui/app-nav"
 import { EmbedCodeDialog } from "@/components/embed-code-dialog"
+import { toast } from "sonner"
 
 interface Project {
     id: string
@@ -78,9 +79,13 @@ export default function Dashboard() {
                 const project = await res.json()
                 setProjects([project, ...projects])
                 setNewProjectName("")
+            } else {
+                const body = await res.json().catch(() => null)
+                toast.error(body?.fields?.name ?? body?.error ?? "Failed to create project")
             }
         } catch (error) {
             console.error("Failed to create project", error)
+            toast.error("Failed to create project")
         } finally {
             setCreating(false)
         }
@@ -121,7 +126,7 @@ export default function Dashboard() {
                                 </div>
                             </CardContent>
                             <CardFooter>
-                                <Button type="submit" className="w-full mt-3" disabled={creating || !newProjectName}>
+                                <Button type="submit" className="w-full mt-3" disabled={creating || !newProjectName.trim()}>
                                     {creating ? "Creating..." : <><Plus className="mr-2 h-4 w-4" /> Create Project</>}
                                 </Button>
                             </CardFooter>

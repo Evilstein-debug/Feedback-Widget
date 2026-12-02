@@ -1,22 +1,14 @@
 import { Request, Response } from 'express';
 import { FeedbackService } from '../services/feedbackService.js';
 import { ProjectService } from '../services/projectService.js';
-import { FeedbackType } from '../../generated/prisma/client/client.js';
+import type { SubmitFeedbackInput } from '../validation/schemas.js';
 
 export const FeedbackController = {
     // Public Widget Endpoint
     async submit(req: Request, res: Response) {
         try {
-            const { projectKey, type, message, userName, userEmail } = req.body;
-
-            if (!projectKey || !message || !type) {
-                return res.status(400).json({ error: 'Missing required fields' });
-            }
-
-            // Validate type
-            if (!Object.values(FeedbackType).includes(type)) {
-                return res.status(400).json({ error: 'Invalid feedback type' });
-            }
+            // Already validated and normalised by validateBody(submitFeedbackSchema).
+            const { projectKey, type, message, userName, userEmail } = req.body as SubmitFeedbackInput;
 
             const feedback = await FeedbackService.createFeedback(projectKey, type, message, userName, userEmail);
             res.status(201).json({ success: true, id: feedback.id });

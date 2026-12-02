@@ -128,7 +128,21 @@ export function App({ projectKey }: AppProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ projectKey, ...data }),
       });
-      if (!res.ok) throw new Error("Failed to submit feedback");
+      if (!res.ok) {
+        // Show the server's per-field validation messages under the fields.
+        const body = await res.json().catch(() => null);
+        if (res.status === 400 && body?.fields) {
+          const serverErrors: FieldErrors = {};
+          for (const key of Object.keys(EMPTY_FORM) as (keyof FeedbackInput)[]) {
+            if (body.fields[key]) serverErrors[key] = body.fields[key];
+          }
+          if (Object.keys(serverErrors).length) {
+            setErrors(serverErrors);
+            return;
+          }
+        }
+        throw new Error(body?.error || "Failed to submit feedback");
+      }
 
       setSuccess(true);
       setForm(EMPTY_FORM);

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ProjectService } from '../services/projectService.js';
+import type { CreateProjectInput } from '../validation/schemas.js';
 
 export const ProjectController = {
     async create(req: Request, res: Response) {
@@ -7,10 +8,8 @@ export const ProjectController = {
             if (!req.user) {
                 return res.status(401).json({ error: 'Unauthorized' });
             }
-            const { name } = req.body;
-            if (!name) {
-                return res.status(400).json({ error: 'Project name is required' });
-            }
+            // Already validated and trimmed by validateBody(createProjectSchema).
+            const { name } = req.body as CreateProjectInput;
 
             const project = await ProjectService.createProject(req.user.id, name);
             res.status(201).json(project);
