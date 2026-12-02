@@ -7,18 +7,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Plus, Code2, Copy, Check } from "lucide-react"
+import { Plus } from "lucide-react"
 import { PageLoader, ProjectCardsSkeleton } from "@/components/ui/page-loader"
 import { AppNav } from "@/components/ui/app-nav"
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from "@/components/ui/dialog"
-import { toast } from "sonner"
+import { EmbedCodeDialog } from "@/components/embed-code-dialog"
 
 interface Project {
     id: string
@@ -34,7 +26,6 @@ export default function Dashboard() {
     const [loading, setLoading] = useState(true)
     const [newProjectName, setNewProjectName] = useState("")
     const [creating, setCreating] = useState(false)
-    const [copiedId, setCopiedId] = useState<string | null>(null)
 
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001/api"
 
@@ -66,19 +57,6 @@ export default function Dashboard() {
         } finally {
             setLoading(false)
         }
-    }
-
-    const copyToClipboard = (text: string, id: string) => {
-        navigator.clipboard.writeText(text)
-        setCopiedId(id)
-        toast.success("Code copied to clipboard")
-        setTimeout(() => setCopiedId(null), 2000)
-    }
-
-    const getEmbedCode = (projectKey: string) => {
-        const origin = "https://feedback-widget-h9cr.onrender.com"
-        return `<script src="${origin}/widget.js"></script>
-<feedback-widget project-key="${projectKey}"></feedback-widget>`
     }
 
     const createProject = async (e: React.FormEvent) => {
@@ -168,39 +146,7 @@ export default function Dashboard() {
                                         <CardHeader className="pb-2">
                                             <div className="flex items-center justify-between">
                                                 <CardTitle className="text-lg">{project.name}</CardTitle>
-                                                <Dialog>
-                                                    <DialogTrigger asChild>
-                                                        <Button variant="outline" size="sm" className="gap-2">
-                                                            <Code2 className="h-4 w-4" />
-                                                            Show Code
-                                                        </Button>
-                                                    </DialogTrigger>
-                                                    <DialogContent className="max-w-sm sm:max-w-3xl">
-                                                        <DialogHeader className="max-w-xs sm:max-w-3xl">
-                                                            <DialogTitle>Embed Code</DialogTitle>
-                                                            <DialogDescription>
-                                                                Copy and paste this code into your website's HTML to add the widget.
-                                                            </DialogDescription>
-                                                        </DialogHeader>
-                                                        <div className="max-w-xs sm:max-w-3xl relative mt-2">
-                                                            <pre className="p-4 rounded-lg bg-muted font-mono text-sm overflow-x-auto border">
-                                                                <code>{getEmbedCode(project.projectKey)}</code>
-                                                            </pre>
-                                                            <Button
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="absolute top-2 right-2 h-8 w-8 hover:bg-background"
-                                                                onClick={() => copyToClipboard(getEmbedCode(project.projectKey), project.id)}
-                                                            >
-                                                                {copiedId === project.id ? (
-                                                                    <Check className="h-4 w-4 text-green-500" />
-                                                                ) : (
-                                                                    <Copy className="h-4 w-4" />
-                                                                )}
-                                                            </Button>
-                                                        </div>
-                                                    </DialogContent>
-                                                </Dialog>
+                                                <EmbedCodeDialog projectKey={project.projectKey} />
                                             </div>
                                             <CardDescription>Created on {new Date(project.createdAt).toLocaleDateString()}</CardDescription>
                                         </CardHeader>
